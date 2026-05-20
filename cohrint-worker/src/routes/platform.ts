@@ -69,14 +69,10 @@ platform.post('/session', async (c) => {
 
 // ── POST /v1/platform/report-signup ─────────────────────────────────────────
 // Public, no auth. Accepts { email } and stores in KV. Idempotent.
-// Rate limited: max 5 signups per IP per hour to prevent KV exhaustion.
+// Rate limited: max 5 new signups per IP per hour to prevent KV exhaustion.
+// CI bypass: X-Cohrint-CI (or X-Vantage-CI) header skips rate limit in tests.
 platform.post('/report-signup', async (c) => {
-  // IP-based rate limit — 5 attempts per hour per IP
-  const ip      = c.req.header('CF-Connecting-IP') ?? 'unknown';
-  const ipKey   = `report-signup:ip:${ip}`;
-  const ipCount = parseInt(await c.env.KV.get(ipKey) ?? '0', 10);
-  if (ipCount >= 5) return c.json({ ok: false, error: 'rate_limited' }, 429);
-
+  // Parse body and validate first — cheap checks before any KV lookups
   let body: { email?: unknown };
   try { body = await c.req.json(); }
   catch { return c.json({ ok: false, error: 'invalid_json' }, 400); }
@@ -93,19 +89,30 @@ platform.post('/report-signup', async (c) => {
 
   const key = `report-signup:${email}`;
 
-  // Idempotent — if already signed up, return ok silently
+  // Idempotency check before rate limit — known emails return ok immediately
+  // without consuming a rate-limit slot (safe to call many times for same email).
   const existing = await c.env.KV.get(key);
   if (existing) return c.json({ ok: true });
 
-  // Increment IP counter (1-hour window) and store signup
-  await Promise.all([
-    c.env.KV.put(ipKey, String(ipCount + 1), { expirationTtl: 3600 }),
-    c.env.KV.put(key, JSON.stringify({
-      email,
-      signed_up_at: new Date().toISOString(),
-      source: 'report-page',
-    }), { expirationTtl: 365 * 24 * 3600 }), // 1 year retention
-  ]);
+  // CI bypass: same pattern as /v1/auth/signup — lets test suites skip rate limit
+  const ciBypass = c.req.header('X-Cohrint-CI') ?? c.req.header('X-Vantage-CI');
+  const ciSecret = c.env.COHRINT_CI_SECRET ?? c.env.VANTAGE_CI_SECRET;
+  const isCI     = !!(ciBypass && ciSecret && ciBypass === ciSecret);
+
+  // IP-based rate limit — only applied to new signups (idempotent calls already returned)
+  if (!isCI) {
+    const ip      = c.req.header('CF-Connecting-IP') ?? 'unknown';
+    const ipKey   = `report-signup:ip:${ip}`;
+    const ipCount = parseInt(await c.env.KV.get(ipKey) ?? '0', 10);
+    if (ipCount >= 5) return c.json({ ok: false, error: 'rate_limited' }, 429);
+    await c.env.KV.put(ipKey, String(ipCount + 1), { expirationTtl: 3600 });
+  }
+
+  await c.env.KV.put(key, JSON.stringify({
+    email,
+    signed_up_at: new Date().toISOString(),
+    source: 'report-page',
+  }), { expirationTtl: 365 * 24 * 3600 }); // 1 year retention
 
   return c.json({ ok: true });
 });

@@ -8,6 +8,14 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from helpers.api import fresh_account, get_headers
+from helpers.output import reset_results
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _reset_sh_results():
+    """Isolate the SH result counters from any other suites that ran earlier."""
+    reset_results()
+    yield
 
 
 @pytest.fixture(scope="module")

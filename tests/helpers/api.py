@@ -79,12 +79,26 @@ def session_get(api_key: str, timeout=15) -> Optional[dict]:
     return r.json()
 
 
-def fresh_account(prefix="t") -> Tuple[str, str, dict]:
+def fresh_account(prefix="t", skip_on_rate_limit: bool = True) -> Tuple[str, str, dict]:
     """
     Create a brand-new test account and sign in.
     Returns (api_key, org_id, cookies).
+
+    When skip_on_rate_limit=True (default), calls pytest.skip() if signup
+    hits the IP rate limit. Set VANTAGE_CI_SECRET to bypass rate limits in CI.
     """
-    d = signup_api(email=rand_email(prefix))
+    try:
+        d = signup_api(email=rand_email(prefix))
+    except RuntimeError as exc:
+        if skip_on_rate_limit and "429" in str(exc):
+            try:
+                import pytest
+                pytest.skip(
+                    f"signup rate limit reached — set VANTAGE_CI_SECRET to bypass. ({exc})"
+                )
+            except ImportError:
+                pass
+        raise
     api_key = d["api_key"]
     org_id  = d["org_id"]
     cookies = get_session_cookie(api_key)

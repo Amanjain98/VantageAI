@@ -101,6 +101,6 @@ def test_batch_prompt_hash_validation(headers):
 
 def test_results():
     results = get_results()
-    passed  = sum(1 for v in results.values() if v)
-    total   = len(results)
-    assert passed == total, f"{total - passed}/{total} SH checks failed"
+    failed = results.get("failed", 0)
+    passed = results.get("passed", 0)
+    assert failed == 0, f"{failed} SH check(s) failed (passed={passed})"
